@@ -47,7 +47,7 @@ class Watch:
         self.retry_until = 0
         self.state = {"events": {}, "checked": None, "error": None, "finished": False,
                       "verified": False, "bookingArmed": False, "verificationOpen": False,
-                      "profileReady": bool(valid_profile(name, email))}
+                      "profileReady": bool(valid_profile(name, email)), "browserOpen": bool(context)}
         self.booking = Booking(name, email, phone, folder / ".rsvp-attempts", self.booking_page,
                                self.navigate, self.observe_response)
 
@@ -59,7 +59,7 @@ class Watch:
 
     def browser_closed(self):
         self.context = self.page = self.dashboard = self.verification = None
-        self.state.update(verificationOpen=False, bookingArmed=False)
+        self.state.update(verificationOpen=False, bookingArmed=False, browserOpen=False)
         self.pause("The browser closed. Use Verify festival access to reopen it.")
 
     @contextmanager
@@ -180,7 +180,12 @@ class Watch:
                 if action == "verify":
                     if self.context is None and launch_browser:
                         self.state["error"] = "Starting the verification browser…"
-                        launch_browser()
+                        try:
+                            launch_browser()
+                        except (Error, OSError) as error:
+                            self.pause("Chromium could not start. Try opening the verification browser again.")
+                            print(f"Verification browser startup failed: {type(error).__name__}", flush=True)
+                            continue
                     if self.context is None:
                         continue
                     if self.verification is not None and not self.verification.is_closed():
@@ -344,7 +349,7 @@ def main():
         raise SystemExit("Enter a valid full name and email address.")
     options = {"headless": False}
     if os.environ.get("RENDER"):
-        options["args"] = ["--disable-gpu", "--renderer-process-limit=1"]
+        options["args"] = ["--disable-gpu", "--renderer-process-limit=1", "--window-position=0,0", "--window-size=1024,720"]
     chromium = shutil.which("chromium") or shutil.which("google-chrome")
     if chromium:
         options["executable_path"] = chromium
@@ -359,9 +364,15 @@ def main():
         with sync_playwright() as playwright:
             def launch():
                 context = playwright.chromium.launch_persistent_context(str(FOLDER / ".browser-profile"), **options)
-                watch.attach_browser(context)
-                watch.dashboard.goto(server.origin)
-                watch.dashboard.bring_to_front()
+                try:
+                    watch.attach_browser(context)
+                    watch.dashboard.goto(server.origin, wait_until="domcontentloaded", timeout=5000)
+                    watch.dashboard.bring_to_front()
+                except (Error, OSError):
+                    context.close()
+                    raise
+                watch.state["browserOpen"] = True
+                print("Verification browser opened.", flush=True)
 
             if not os.environ.get("RENDER"):
                 launch()

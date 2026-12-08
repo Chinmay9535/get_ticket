@@ -36,7 +36,7 @@ small { color: #514d41 }
 <a href="https://bengalurujatre.in/events?q=Grand+Finale+Jatre+Concert" target="_blank" rel="noopener">Open official event listing</a>
 <button id="alerts" type="button">Enable sound alerts</button>
 <button id="verify" type="button" hidden>Verify festival access</button>
-<a id="render-desktop" href="/control/desktop-session" target="_blank" rel="noopener" hidden>Open verification browser</a>
+<button id="render-desktop" type="button" hidden>Open verification browser</button>
 <button id="resume" type="button" hidden>Check verification now</button>
 <button id="arm" type="button" hidden disabled>Arm four-person RSVP</button>
 </div>
@@ -61,6 +61,7 @@ const actions = {
   arm: document.querySelector('#arm')
 };
 const actionStatus = document.querySelector('#action-status');
+const desktopButton = document.querySelector('#render-desktop');
 const actionToken = '__LOCAL_ACTION_TOKEN__';
 let armed = false;
 const profileForm = document.querySelector('#rsvp-profile');
@@ -147,20 +148,50 @@ profileForm.addEventListener('submit', async event => {
   if (await sendAction('profile', 'RSVP details saved for this session.', data)) profileForm.reset();
 });
 actions.verify.addEventListener('click', () => sendAction('verify', 'Complete any check in the festival tab.'));
+desktopButton.addEventListener('click', async () => {
+  const desktop = window.open('', '_blank');
+  if (!desktop) {
+    actionStatus.textContent = 'Allow pop-ups for this dashboard to open the verification browser.';
+    return;
+  }
+  desktop.opener = null;
+  desktop.document.title = 'Festival verification';
+  desktop.document.body.textContent = 'Starting the verification browser…';
+  if (await sendAction('verify', 'Starting the remote verification browser…')) {
+    const deadline = Date.now() + 40000;
+    while (!desktop.closed && Date.now() < deadline) {
+      try {
+        const result = await fetchStatus();
+        if (result.browserOpen) {
+          desktop.location.replace(new URL(route + 'desktop-session', location.origin).href);
+          actionStatus.textContent = 'Complete any check in the verification browser.';
+          return;
+        }
+      } catch {}
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  }
+  if (!desktop.closed) desktop.document.body.textContent = 'The verification browser did not start. Return to Owner controls for its status.';
+});
 actions.resume.addEventListener('click', () => sendAction('resume', 'Checking the verified festival tab…'));
 actions.arm.addEventListener('click', () => {
   if (!armed && !confirm('Arm four free passes for each show? Use one watcher and check for existing RSVP emails before rearming after a restart.')) return;
   sendAction(armed ? 'disarm' : 'arm', 'Updating automatic RSVP…');
 });
+async function fetchStatus() {
+  const response = await fetch(route + 'status', {cache: 'no-store', signal: AbortSignal.timeout(5000)});
+  if (!response.ok) throw new Error('Connection lost');
+  return response.json();
+}
 async function refresh() {
   try {
-    const response = await fetch(route + 'status', {cache: 'no-store', signal: AbortSignal.timeout(5000)});
-    if (!response.ok) throw new Error('Connection lost');
-    const result = await response.json();
+    const result = await fetchStatus();
     armed = result.bookingArmed;
-    document.querySelector('#render-desktop').hidden = !result.remoteDesktop;
+    desktopButton.hidden = !result.remoteDesktop;
+    desktopButton.disabled = result.finished;
     profileForm.hidden = !result.remoteDesktop || result.profileReady;
     for (const control of Object.values(actions)) control.hidden = false;
+    actions.verify.hidden = result.remoteDesktop;
     actions.arm.disabled = result.finished || (!armed && (!result.verified || !result.profileReady));
     actions.arm.textContent = armed ? 'Disarm automatic RSVP' : 'Arm four-person RSVP';
     document.querySelector('#booking-mode').textContent = armed
