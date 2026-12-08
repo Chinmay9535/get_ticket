@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bengaluru Jatre Ticket Watch</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; background: #f8f5ec; color: #25231c; font: 1rem/1.5 system-ui,sans-serif }
+main { max-width: 43rem; margin: auto; padding: 12vh 1.5rem 3rem }
+h1 { margin: 0 0 .65rem; font-size: clamp(2rem, 7vw, 3.4rem); line-height: 1.05; letter-spacing: -.04em }
+ul { list-style: none; padding: 0; margin: 2rem 0; border-top: 1px solid #ccc5b5 }
+li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem 1rem; padding: 1rem 0; border-bottom: 1px solid #ccc5b5 }
+a { display: inline-block; padding: .7rem .9rem; border-radius: .5rem; background: #26271d; color: white; text-decoration: none }
+#check-status { margin-top: 1.5rem }
+</style>
+</head>
+<body>
+<main>
+<h1>Bengaluru Jatre ticket watch</h1>
+<p>13 December 2026 · Manekshaw Parade Ground</p>
+<ul aria-label="Registration status">
+<li><strong>Sanjith Hegde · 5:00 pm IST</strong><span id="sanjith">Checking…</span></li>
+<li><strong>Sunidhi Chauhan · 7:00 pm IST</strong><span id="sunidhi">Checking…</span></li>
+</ul>
+<a href="https://bengalurujatre.in/events?q=Grand+Finale+Jatre+Concert">Open official festival listing</a>
+<p id="check-status" role="status">Waiting for the first check…</p>
+</main>
+<script>
+const artists = {'Sanjith Hegde': 'sanjith', 'Sunidhi Chauhan': 'sunidhi'};
+const labels = {waiting: 'Registration pending', open: 'Registration appears open', unknown: 'Check official listing'};
+const statusLine = document.querySelector('#check-status');
+
+async function update() {
+  try {
+    const response = await fetch('/status', {cache: 'no-store'});
+    if (!response.ok) throw new Error();
+    const result = await response.json();
+    for (const [name, id] of Object.entries(artists)) {
+      document.getElementById(id).textContent = result.error || result.finished
+        ? 'Check official listing'
+        : labels[result.events[name]] || 'Checking…';
+    }
+    statusLine.textContent = result.finished ? 'Festival watch ended.'
+      : result.error || (result.checked ? 'Last checked at ' + new Date(result.checked).toLocaleTimeString(
+        'en-IN', {timeZone: 'Asia/Kolkata'}) + ' IST' : 'Waiting for the first check…');
+  } catch {
+    for (const id of Object.values(artists)) document.getElementById(id).textContent = 'Check official listing';
+    statusLine.textContent = 'Watcher temporarily unavailable.';
+  }
+  window.setTimeout(update, 60000);
+}
+update();
+</script>
+</body>
+</html>

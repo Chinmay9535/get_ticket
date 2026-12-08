@@ -17,3 +17,7 @@ Use the Blueprint in `render.yaml`. Set the three prompted values in Render. Cho
 The dashboard and its verification browser are password protected. If verification is requested, open the verification browser from the dashboard and complete the check yourself. The control page and live browser are served by the same service.
 
 Render can suspend the free service after 15 minutes without inbound activity. Its browser profile and booking records are temporary and can be lost on restart. Automatic RSVP starts disarmed after a restart. Check your confirmation emails before arming it again. The free service is suited to an interactive session where you can keep an eye on the dashboard.
+
+## Public dashboard on Render Free
+
+Run `python -u public_watcher.py` as a Python web service. It uses the standard library and reads only the festival's public listings. The public service exposes current registration status and a link to the official listing. Use the separate owner-authenticated watcher for verification and RSVP controls.
