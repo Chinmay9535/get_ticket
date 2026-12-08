@@ -212,6 +212,9 @@ def serve(watch):
             if self.path == "/":
                 body = dashboard.replace("__LOCAL_ACTION_TOKEN__", token).encode()
                 self.reply(200, body, "text/html; charset=utf-8")
+            elif self.path == "/public":
+                body = (FOLDER / "public_dashboard.html").read_bytes()
+                self.reply(200, body, "text/html; charset=utf-8")
             elif self.path == "/status":
                 self.reply(200, json.dumps({**watch.state, "bookings": watch.booking.status(),
                            "intervalSeconds": INTERVAL, "remoteDesktop": bool(os.environ.get("RENDER"))}).encode(),
