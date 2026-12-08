@@ -144,6 +144,8 @@ class Watch:
         if any(item["status"] == "unknown" for item in listings.values()):
             self.pause("Both listings must load in the festival tab. Check the page, then resume.")
             return
+        if os.environ.get("RENDER"):
+            self.page.close()
         self.accept_listings(listings)
 
     def accept_listings(self, listings):
@@ -292,6 +294,8 @@ def main():
     if not os.environ.get("RENDER") and (not valid_profile(name, email) or len(phone) > 40):
         raise SystemExit("Enter a valid full name and email address.")
     options = {"headless": False}
+    if os.environ.get("RENDER"):
+        options["args"] = ["--disable-gpu", "--renderer-process-limit=1"]
     chromium = shutil.which("chromium") or shutil.which("google-chrome")
     if chromium:
         options["executable_path"] = chromium
