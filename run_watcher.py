@@ -23,6 +23,10 @@ from booking import Booking, END, INTERVAL, LISTING, read_listings
 FOLDER = Path(__file__).resolve().parent
 
 
+def valid_profile(name, email):
+    return 2 <= len(name) <= 120 and len(email) <= 254 and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email)
+
+
 def festival_url(url, path):
     address = urlsplit(url)
     return (address.scheme == "https" and address.netloc in ("bengalurujatre.in", "www.bengalurujatre.in")
@@ -40,7 +44,8 @@ class Watch:
         self.next_check = time.monotonic()
         self.retry_until = 0
         self.state = {"events": {}, "checked": None, "error": None, "finished": False,
-                      "verified": False, "bookingArmed": False, "verificationOpen": False}
+                      "verified": False, "bookingArmed": False, "verificationOpen": False,
+                      "profileReady": bool(valid_profile(name, email))}
         self.booking = Booking(name, email, phone, folder / ".rsvp-attempts", self.booking_page,
                                self.navigate, self.observe_response)
 
@@ -171,8 +176,11 @@ class Watch:
                         self.check_verification()
                     else:
                         self.check(refresh=False)
+                elif isinstance(action, tuple) and action[0] == "profile":
+                    _, self.booking.name, self.booking.email = action
+                    self.state.update(profileReady=True, bookingArmed=False)
                 elif action == "arm":
-                    if self.state["verified"] and not self.paused:
+                    if self.state["verified"] and self.state["profileReady"] and not self.paused:
                         self.state["bookingArmed"] = True
                         self.booking.check(self.state["events"], self.can_book)
                 elif action == "disarm":
@@ -208,6 +216,12 @@ def serve(watch):
                 self.reply(200, json.dumps({**watch.state, "bookings": watch.booking.status(),
                            "intervalSeconds": INTERVAL, "remoteDesktop": bool(os.environ.get("RENDER"))}).encode(),
                            "application/json")
+            elif self.path == "/public-status":
+                public = {key: watch.state[key] for key in ("checked", "finished")}
+                public["events"] = {name: event["status"] for name, event in watch.state["events"].items()}
+                public["error"] = "Check the official festival listing for current status." if watch.state["error"] else None
+                public["ownerControls"] = bool(os.environ.get("RENDER"))
+                self.reply(200, json.dumps(public).encode(), "application/json")
             else:
                 self.send_error(404)
 
@@ -217,6 +231,19 @@ def serve(watch):
                 self.send_error(403)
                 return
             action = {"/verify": "verify", "/resume": "resume", "/arm": "arm", "/disarm": "disarm"}.get(self.path)
+            if self.path == "/profile":
+                try:
+                    size = int(self.headers.get("Content-Length", 0))
+                    if not 0 < size <= 1024:
+                        raise ValueError
+                    profile = json.loads(self.rfile.read(size))
+                    name, email = profile["name"].strip(), profile["email"].strip()
+                    if not valid_profile(name, email):
+                        raise ValueError
+                    action = ("profile", name, email)
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    self.send_error(400)
+                    return
             if action is None:
                 self.send_error(404)
                 return
@@ -259,7 +286,7 @@ def main():
         name = getpass("RSVP full name: ").strip()
         email = getpass("RSVP email address: ").strip()
         phone = getpass("RSVP phone (optional): ").strip()
-    if not 2 <= len(name) <= 120 or len(email) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email) or len(phone) > 40:
+    if not os.environ.get("RENDER") and (not valid_profile(name, email) or len(phone) > 40):
         raise SystemExit("Enter a valid full name and email address.")
     options = {"headless": False}
     chromium = shutil.which("chromium") or shutil.which("google-chrome")

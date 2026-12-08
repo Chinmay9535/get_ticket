@@ -5,7 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir playwright==1.62.0
 WORKDIR /app
-COPY booking.py run_watcher.py Jatre-Ticket-Watch.html ./
+COPY booking.py run_watcher.py Jatre-Ticket-Watch.html public_dashboard.html ./
 COPY render/ /app/render/
 RUN chmod 755 /app/render/start.sh
 CMD ["/app/render/start.sh"]

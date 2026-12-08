@@ -3,6 +3,7 @@
 !booking.py
 !run_watcher.py
 !Jatre-Ticket-Watch.html
+!public_dashboard.html
 !render/
 !render/start.sh
 !render/nginx.conf

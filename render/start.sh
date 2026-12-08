@@ -2,8 +2,6 @@
 set -eu
 umask 077
 : "${RENDER_EXTERNAL_URL:?Render service URL is required}"
-: "${JATRE_RSVP_NAME:?Set the RSVP full name in Render}"
-: "${JATRE_RSVP_EMAIL:?Set the RSVP email in Render}"
 : "${JATRE_ADMIN_PASSWORD:?Set a dashboard password in Render}"
 if [ "${#JATRE_ADMIN_PASSWORD}" -lt 20 ] || [ "${#JATRE_ADMIN_PASSWORD}" -gt 64 ]; then
   printf '%s\n' 'Use a dashboard password of 20 to 64 characters.' >&2

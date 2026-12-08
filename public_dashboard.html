@@ -24,6 +24,7 @@ a { display: inline-block; padding: .7rem .9rem; border-radius: .5rem; backgroun
 <li><strong>Sunidhi Chauhan · 7:00 pm IST</strong><span id="sunidhi">Checking…</span></li>
 </ul>
 <a href="https://bengalurujatre.in/events?q=Grand+Finale+Jatre+Concert">Open official festival listing</a>
+<a id="owner-controls" href="/control/" hidden>Owner controls</a>
 <p id="check-status" role="status">Waiting for the first check…</p>
 </main>
 <script>
@@ -36,6 +37,7 @@ async function update() {
     const response = await fetch('/status', {cache: 'no-store'});
     if (!response.ok) throw new Error();
     const result = await response.json();
+    if (result.ownerControls) document.querySelector('#owner-controls').hidden = false;
     for (const [name, id] of Object.entries(artists)) {
       document.getElementById(id).textContent = result.error || result.finished
         ? 'Check official listing'

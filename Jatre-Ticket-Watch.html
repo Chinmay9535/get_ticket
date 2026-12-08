@@ -41,6 +41,11 @@ small { color: #514d41 }
 <button id="arm" type="button" hidden disabled>Arm four-person RSVP</button>
 </div>
 <p id="action-status" role="status"></p>
+<form id="rsvp-profile" hidden>
+<p><label>RSVP name <input name="name" autocomplete="name" maxlength="120" required></label></p>
+<p><label>RSVP email <input name="email" type="email" autocomplete="email" maxlength="254" required></label></p>
+<button type="submit">Save RSVP details</button>
+</form>
 <p><small id="booking-mode"></small></p>
 <p id="sound-help"><small>Keep this tab open and your device awake for sound alerts.</small></p>
 <p id="status" role="status" aria-live="polite">Waiting for the first check…</p>
@@ -58,6 +63,8 @@ const actions = {
 const actionStatus = document.querySelector('#action-status');
 const actionToken = '__LOCAL_ACTION_TOKEN__';
 let armed = false;
+const profileForm = document.querySelector('#rsvp-profile');
+const route = location.pathname.startsWith('/control/') ? '/control/' : '/';
 const artists = {'Sanjith Hegde': 'sanjith', 'Sunidhi Chauhan': 'sunidhi'};
 const alerted = new Set();
 let audio;
@@ -118,19 +125,27 @@ button.addEventListener('click', async () => {
     button.textContent = 'Sound unavailable';
   }
 });
-async function sendAction(path, message) {
+async function sendAction(path, message, data) {
   try {
-    const result = await fetch('/' + path, {
+    const result = await fetch(route + path, {
       method: 'POST',
-      headers: {'X-Jatre-Action': actionToken},
+      headers: {'X-Jatre-Action': actionToken, 'Content-Type': 'application/json'},
+      body: data ? JSON.stringify(data) : undefined,
       signal: AbortSignal.timeout(5000)
     });
     if (!result.ok) throw new Error();
     actionStatus.textContent = message;
+    return true;
   } catch {
     actionStatus.textContent = 'Could not reach the local watcher.';
   }
+  return false;
 }
+profileForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(profileForm));
+  if (await sendAction('profile', 'RSVP details saved for this session.', data)) profileForm.reset();
+});
 actions.verify.addEventListener('click', () => sendAction('verify', 'Complete any check in the festival tab.'));
 actions.resume.addEventListener('click', () => sendAction('resume', 'Checking the verified festival tab…'));
 actions.arm.addEventListener('click', () => {
@@ -139,13 +154,14 @@ actions.arm.addEventListener('click', () => {
 });
 async function refresh() {
   try {
-    const response = await fetch('/status', {cache: 'no-store', signal: AbortSignal.timeout(5000)});
+    const response = await fetch(route + 'status', {cache: 'no-store', signal: AbortSignal.timeout(5000)});
     if (!response.ok) throw new Error('Connection lost');
     const result = await response.json();
     armed = result.bookingArmed;
     document.querySelector('#render-desktop').hidden = !result.remoteDesktop;
+    profileForm.hidden = !result.remoteDesktop || result.profileReady;
     for (const control of Object.values(actions)) control.hidden = false;
-    actions.arm.disabled = result.finished || (!armed && !result.verified);
+    actions.arm.disabled = result.finished || (!armed && (!result.verified || !result.profileReady));
     actions.arm.textContent = armed ? 'Disarm automatic RSVP' : 'Arm four-person RSVP';
     document.querySelector('#booking-mode').textContent = armed
       ? (result.verified ? 'Automatic RSVP armed for four attendees at each performance.'
