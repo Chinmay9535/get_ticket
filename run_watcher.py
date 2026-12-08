@@ -36,7 +36,7 @@ def festival_url(url, path):
 class Watch:
     def __init__(self, context, name, email, phone, folder):
         self.context = context
-        self.page = context.new_page()
+        self.page = context.new_page() if context else None
         self.dashboard = None
         self.verification = None
         self.actions = Queue(maxsize=8)
@@ -48,6 +48,17 @@ class Watch:
                       "profileReady": bool(valid_profile(name, email))}
         self.booking = Booking(name, email, phone, folder / ".rsvp-attempts", self.booking_page,
                                self.navigate, self.observe_response)
+
+    def attach_browser(self, context):
+        self.context = context
+        context.on("close", lambda _: self.browser_closed())
+        self.dashboard = context.pages[0] if context.pages else context.new_page()
+        self.page = context.new_page()
+
+    def browser_closed(self):
+        self.context = self.page = self.dashboard = self.verification = None
+        self.state.update(verificationOpen=False, bookingArmed=False)
+        self.pause("The browser closed. Use Verify festival access to reopen it.")
 
     @contextmanager
     def booking_page(self):
@@ -153,9 +164,9 @@ class Watch:
         self.state.update(events=listings, checked=datetime.now(timezone.utc).isoformat(), verified=True, error=None)
         self.booking.check(listings, self.can_book)
 
-    def run(self):
+    def run(self, launch_browser=None):
         while datetime.now(timezone.utc) < END:
-            if self.paused:
+            if self.paused or self.context is None:
                 delay = 1.0
             else:
                 delay = max(0.0, min(1.0, self.next_check - time.monotonic()))
@@ -165,6 +176,11 @@ class Watch:
                 action = None
             try:
                 if action == "verify":
+                    if self.context is None and launch_browser:
+                        self.state["error"] = "Starting the verification browser…"
+                        launch_browser()
+                    if self.context is None:
+                        continue
                     if self.verification is not None and not self.verification.is_closed():
                         self.verification.bring_to_front()
                         continue
@@ -176,7 +192,7 @@ class Watch:
                 elif action == "resume":
                     if self.verification is not None:
                         self.check_verification()
-                    else:
+                    elif self.context is not None:
                         self.check(refresh=False)
                 elif isinstance(action, tuple) and action[0] == "profile":
                     _, self.booking.name, self.booking.email = action
@@ -189,7 +205,7 @@ class Watch:
                     self.state["bookingArmed"] = False
                 elif self.verification is not None:
                     self.check_verification()
-                elif not self.paused and time.monotonic() >= self.next_check:
+                elif self.context is not None and not self.paused and time.monotonic() >= self.next_check:
                     self.next_check = time.monotonic() + INTERVAL
                     self.check(refresh=True)
             except (Error, OSError, ValueError) as error:
@@ -301,23 +317,29 @@ def main():
         options["executable_path"] = chromium
     if os.environ.get("HTTPS_PROXY"):
         options["proxy"] = {"server": os.environ["HTTPS_PROXY"]}
-    with sync_playwright() as playwright:
-        context = playwright.chromium.launch_persistent_context(str(FOLDER / ".browser-profile"), **options)
-        try:
-            dashboard = context.pages[0] if context.pages else context.new_page()
-            watch = Watch(context, name, email, phone, FOLDER)
-            watch.dashboard = dashboard
-            server = serve(watch)
+    watch = Watch(None, name, email, phone, FOLDER)
+    if os.environ.get("RENDER"):
+        watch.pause("Start the festival browser from Owner controls.")
+    server = serve(watch)
+    print(f"Dashboard: {server.origin}  |  Press Ctrl+C to stop.", flush=True)
+    try:
+        with sync_playwright() as playwright:
+            def launch():
+                context = playwright.chromium.launch_persistent_context(str(FOLDER / ".browser-profile"), **options)
+                watch.attach_browser(context)
+                watch.dashboard.goto(server.origin)
+                watch.dashboard.bring_to_front()
+
+            if not os.environ.get("RENDER"):
+                launch()
             try:
-                dashboard.goto(server.origin)
-                dashboard.bring_to_front()
-                print(f"Dashboard: {server.origin}  |  Press Ctrl+C to stop.", flush=True)
-                watch.run()
+                watch.run(launch)
             finally:
-                server.shutdown()
-                server.server_close()
-        finally:
-            context.close()
+                if watch.context is not None:
+                    watch.context.close()
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 if __name__ == "__main__":
