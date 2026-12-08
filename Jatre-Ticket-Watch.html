@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Bengaluru Jatre Ticket Watch</title>
+<!-- Dashboard layout and styles -->
+<style>
+* { box-sizing: border-box }
+body { margin: 0; background: #f8f5ec; color: #25231c; font: 16px/1.5 system-ui,sans-serif }
+main { max-width: 690px; margin: 0 auto; padding: 12vh 24px 44px }
+h1 { margin: 0 0 8px; font-size: clamp(2.1rem,7vw,3.4rem); line-height: 1.04; letter-spacing: -.045em }
+p { margin: 0 0 22px }
+ul { list-style: none; padding: 0; margin: 32px 0 22px; border-top: 1px solid #ccc5b5 }
+li { display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: space-between; padding: 16px 0; border-bottom: 1px solid #ccc5b5 }
+.open { color: #275718; font-weight: 700 }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 26px 0 14px }
+button, a { font: inherit; border-radius: 8px; padding: 10px 14px; text-decoration: none; cursor: pointer }
+button { border: 1px solid #25231c; background: transparent; color: inherit }
+a { background: #26271d; color: #fff }
+small { color: #514d41 }
+</style>
+</head>
+<body>
+<main>
+<h1>Bengaluru Jatre ticket watch</h1>
+<p>13 December 2026 · Manekshaw Parade Ground · Free entry</p>
+<!-- Concert status -->
+<ul aria-label="Registration status">
+<li><strong>Sanjith Hegde · 5:00 pm IST</strong><span id="sanjith">Checking…</span><small id="sanjith-booking"></small></li>
+<li><strong>Sunidhi Chauhan · 7:00 pm IST</strong><span id="sunidhi">Checking…</span><small id="sunidhi-booking"></small></li>
+</ul>
+<!-- Dashboard controls -->
+<div class="actions">
+<a href="https://bengalurujatre.in/events?q=Grand+Finale+Jatre+Concert" target="_blank" rel="noopener">Open official event listing</a>
+<button id="alerts" type="button">Enable sound alerts</button>
+<button id="verify" type="button" hidden>Verify festival access</button>
+<button id="resume" type="button" hidden>Check verification now</button>
+<button id="arm" type="button" hidden disabled>Arm four-person RSVP</button>
+</div>
+<p id="action-status" role="status"></p>
+<p><small id="booking-mode"></small></p>
+<p id="sound-help"><small>Keep this tab open and your device awake for sound alerts.</small></p>
+<p id="status" role="status" aria-live="polite">Waiting for the first check…</p>
+</main>
+<!-- Dashboard behavior -->
+<script>
+const listing = document.querySelector('a').href;
+const button = document.querySelector('#alerts');
+const status = document.querySelector('#status');
+const actions = {
+  verify: document.querySelector('#verify'),
+  resume: document.querySelector('#resume'),
+  arm: document.querySelector('#arm')
+};
+const actionStatus = document.querySelector('#action-status');
+const actionToken = '__LOCAL_ACTION_TOKEN__';
+let armed = false;
+const artists = {'Sanjith Hegde': 'sanjith', 'Sunidhi Chauhan': 'sunidhi'};
+const alerted = new Set();
+let audio;
+let latestOpen = [];
+function playVoice(type, offset, length, from, to, volume, output) {
+  const start = audio.currentTime + offset;
+  const voice = audio.createOscillator();
+  const envelope = audio.createGain();
+  voice.type = type;
+  voice.frequency.setValueAtTime(from, start);
+  voice.frequency.exponentialRampToValueAtTime(to, start + length);
+  envelope.gain.setValueAtTime(.001, start);
+  envelope.gain.exponentialRampToValueAtTime(volume, start + .009);
+  envelope.gain.exponentialRampToValueAtTime(.001, start + length);
+  voice.connect(envelope).connect(output);
+  voice.start(start);
+  voice.stop(start + length + .01);
+}
+function playAlert(cycles) {
+  const mix = audio.createDynamicsCompressor();
+  mix.connect(audio.destination);
+  const lead = [659, 880, 1047, 740, 988, 587, 1175, 784];
+  for (let cycle = 0; cycle < cycles; cycle++) {
+    const bar = cycle * 1.7;
+    lead.forEach((pitch, beat) => {
+      const start = bar + beat * .195;
+      playVoice('triangle', start, .145, pitch, pitch * (beat % 2 ? 1.26 : .79), .19, mix);
+      if (beat % 2 === 0) {
+        playVoice('sine', start, .27, 160, 48, .48, mix);
+        playVoice('sawtooth', start + .055, .24, pitch / 2, pitch * 1.04, .10, mix);
+      } else {
+        playVoice('square', start + .065, .07, 1640, 390, .055, mix);
+      }
+    });
+  }
+  setTimeout(() => mix.disconnect(), cycles * 1700 + 500);
+}
+function alertIfOpen() {
+  const newOpen = latestOpen.filter(artist => !alerted.has(artist));
+  if (!newOpen.length || audio?.state !== 'running') return;
+  playAlert(4);
+  for (const artist of newOpen) alerted.add(artist);
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try {
+      const notice = new Notification('Jatre registration appears open', {body: newOpen.join(' and ')});
+      notice.onclick = () => window.open(listing, '_blank', 'noopener');
+    } catch {}
+  }
+}
+button.addEventListener('click', async () => {
+  try {
+    audio ??= new (window.AudioContext || window.webkitAudioContext)();
+    await audio.resume();
+    button.textContent = 'Sound alerts enabled';
+    if (latestOpen.length) alertIfOpen();
+    else playAlert(1);
+  } catch {
+    button.textContent = 'Sound unavailable';
+  }
+});
+async function sendAction(path, message) {
+  try {
+    const result = await fetch('/' + path, {
+      method: 'POST',
+      headers: {'X-Jatre-Action': actionToken},
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!result.ok) throw new Error();
+    actionStatus.textContent = message;
+  } catch {
+    actionStatus.textContent = 'Could not reach the local watcher.';
+  }
+}
+actions.verify.addEventListener('click', () => sendAction('verify', 'Complete any check in the festival tab.'));
+actions.resume.addEventListener('click', () => sendAction('resume', 'Checking the verified festival tab…'));
+actions.arm.addEventListener('click', () => {
+  if (!armed && !confirm('Arm four free passes for each show? Use only one active booking watcher.')) return;
+  sendAction(armed ? 'disarm' : 'arm', 'Updating automatic RSVP…');
+});
+async function refresh() {
+  try {
+    const response = await fetch('/status', {cache: 'no-store', signal: AbortSignal.timeout(5000)});
+    if (!response.ok) throw new Error('Connection lost');
+    const result = await response.json();
+    armed = result.bookingArmed;
+    for (const control of Object.values(actions)) control.hidden = false;
+    actions.arm.disabled = result.finished || (!armed && !result.verified);
+    actions.arm.textContent = armed ? 'Disarm automatic RSVP' : 'Arm four-person RSVP';
+    document.querySelector('#booking-mode').textContent = armed
+      ? (result.verified ? 'Automatic RSVP armed for four attendees at each performance.'
+                         : 'Automatic RSVP is paused until the festival tab is verified.')
+      : 'Alerts only. Arm automatic RSVP after the festival tab loads.';
+    latestOpen = [];
+    for (const [artist, id] of Object.entries(artists)) {
+      const field = document.getElementById(id);
+      const value = result.events[artist]?.status;
+      field.classList.toggle('open', value === 'open' && !result.error && !result.finished);
+      if (value === 'open' && !result.error && !result.finished) latestOpen.push(artist);
+      if (value === 'waiting') alerted.delete(artist);
+      field.textContent = result.finished || result.error ? 'Check official listing' :
+        {open: 'Registration appears open', waiting: 'Registration pending', unknown: 'Listing could not be verified'}[value] || 'Checking…';
+      document.getElementById(id + '-booking').textContent = result.bookings[artist] || '';
+    }
+    alertIfOpen();
+    status.textContent = result.finished ? 'Monitoring ended.' :
+      result.error ? result.error :
+      result.checked ? 'Last checked at ' + new Date(result.checked).toLocaleTimeString('en-IN', {timeZone: 'Asia/Kolkata'}) + ' IST' :
+      'Waiting for the first check…';
+  } catch {
+    latestOpen = [];
+    status.textContent = 'Connection to the watcher lost. Trying again…';
+  }
+  setTimeout(refresh, 3000);
+}
+if (actionToken === ['__LOCAL_', 'ACTION_TOKEN__'].join('')) {
+  document.querySelector('#sound-help').hidden = true;
+  button.textContent = 'Play sound preview';
+  for (const id of Object.values(artists)) document.getElementById(id).textContent = 'Start the included watcher';
+  status.textContent = 'Start the included watcher to verify access and arm automatic RSVP.';
+} else {
+  refresh();
+}
+</script>
+</body>
+</html>

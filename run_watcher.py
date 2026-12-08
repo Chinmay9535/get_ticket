@@ -1,0 +1,283 @@
+"""Serve the dashboard and watch RSVPs in a normal local Chromium session."""
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from getpass import getpass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+from queue import Empty, Full, Queue
+import re
+import secrets
+import shutil
+from threading import Thread
+import time
+from urllib.parse import urlsplit
+
+from playwright.sync_api import Error, sync_playwright
+
+from booking import Booking, END, INTERVAL, LISTING, read_listings
+
+FOLDER = Path(__file__).resolve().parent
+
+
+def festival_url(url, path):
+    address = urlsplit(url)
+    return (address.scheme == "https" and address.netloc in ("bengalurujatre.in", "www.bengalurujatre.in")
+            and address.path == path)
+
+
+class Watch:
+    def __init__(self, context, name, email, phone, folder):
+        self.context = context
+        self.page = context.new_page()
+        self.dashboard = None
+        self.verification = None
+        self.actions = Queue(maxsize=8)
+        self.paused = False
+        self.next_check = time.monotonic()
+        self.retry_until = 0
+        self.state = {"events": {}, "checked": None, "error": None, "finished": False,
+                      "verified": False, "bookingArmed": False, "verificationOpen": False}
+        self.booking = Booking(name, email, phone, folder / ".rsvp-attempts", self.booking_page,
+                               self.navigate, self.observe_response)
+
+    @contextmanager
+    def booking_page(self):
+        page = self.context.new_page()
+        try:
+            yield page
+        finally:
+            if page != self.verification and not page.is_closed():
+                page.close()
+
+    def pause(self, message):
+        self.paused = True
+        self.state.update(verified=False, error=message)
+
+    def navigate(self, page, url):
+        response = page.goto(url, wait_until="domcontentloaded", timeout=18000)
+        self.observe_response(response)
+        return response
+
+    def show_verification(self, page):
+        self.verification = page
+        self.state["verificationOpen"] = True
+        self.pause("Complete the festival check in the open tab. The watch will resume automatically.")
+        page.bring_to_front()
+
+    def check_verification(self):
+        page = self.verification
+        if page.is_closed():
+            self.verification = None
+            self.state["verificationOpen"] = False
+            self.pause("The verification tab closed. Use Verify festival access to reopen it.")
+            return
+        if festival_url(page.url, "/events"):
+            listings = read_listings(page.content())
+            if any(item["status"] == "unknown" for item in listings.values()):
+                return
+        else:
+            path = urlsplit(page.url).path
+            if not path.startswith("/events/") or not festival_url(page.url, path):
+                return
+            if not page.locator("form.event-rsvp-form").is_visible():
+                return
+            listings = None
+        self.verification = None
+        self.state["verificationOpen"] = False
+        if self.dashboard and not self.dashboard.is_closed():
+            self.dashboard.bring_to_front()
+        page.close()
+        self.next_check = time.monotonic() + INTERVAL
+        self.paused = False
+        if listings is None:
+            self.check(refresh=True)
+        else:
+            self.accept_listings(listings)
+
+    def observe_response(self, response):
+        if response and (response.status in (401, 403) or response.headers.get("cf-mitigated") == "challenge"):
+            self.pause("Festival access needs attention. Use Verify festival access.")
+            if response.request.is_navigation_request():
+                self.show_verification(response.frame.page)
+        elif response and response.status == 429:
+            raw = response.headers.get("retry-after", "")
+            try:
+                wait = int(raw)
+            except ValueError:
+                try:
+                    wait = (parsedate_to_datetime(raw) - datetime.now(timezone.utc)).total_seconds()
+                except (TypeError, ValueError, OverflowError):
+                    wait = 120
+            self.retry_until = time.monotonic() + max(INTERVAL, wait)
+            self.next_check = max(self.next_check, self.retry_until)
+            self.state.update(verified=False, error="The festival asked the watcher to wait before checking again.")
+
+    def can_book(self):
+        return (not self.paused and self.state["verified"] and self.state["bookingArmed"]
+                and time.monotonic() >= self.retry_until and datetime.now(timezone.utc) < END)
+
+    def check(self, refresh):
+        if time.monotonic() < self.retry_until:
+            return
+        if self.page.is_closed():
+            self.page = self.context.new_page()
+            refresh = True
+        if refresh:
+            response = self.navigate(self.page, LISTING)
+            if response is None or not response.ok or self.paused:
+                if not self.state["error"]:
+                    self.state.update(verified=False, error="The official page is unavailable. Checking again shortly.")
+                return
+        if not festival_url(self.page.url, "/events"):
+            self.pause("Return to the official concert listings, then resume the watch.")
+            return
+        listings = read_listings(self.page.content())
+        if any(item["status"] == "unknown" for item in listings.values()):
+            self.pause("Both listings must load in the festival tab. Check the page, then resume.")
+            return
+        self.accept_listings(listings)
+
+    def accept_listings(self, listings):
+        self.paused = False
+        self.state.update(events=listings, checked=datetime.now(timezone.utc).isoformat(), verified=True, error=None)
+        self.booking.check(listings, self.can_book)
+
+    def run(self):
+        while datetime.now(timezone.utc) < END:
+            if self.paused:
+                delay = 1.0
+            else:
+                delay = max(0.0, min(1.0, self.next_check - time.monotonic()))
+            try:
+                action = self.actions.get(timeout=delay)
+            except Empty:
+                action = None
+            try:
+                if action == "verify":
+                    if self.verification is not None and not self.verification.is_closed():
+                        self.verification.bring_to_front()
+                        continue
+                    if self.page.is_closed():
+                        self.page = self.context.new_page()
+                    if not festival_url(self.page.url, "/events") and time.monotonic() >= self.retry_until:
+                        self.navigate(self.page, LISTING)
+                    self.show_verification(self.page)
+                elif action == "resume":
+                    if self.verification is not None:
+                        self.check_verification()
+                    else:
+                        self.check(refresh=False)
+                elif action == "arm":
+                    if self.state["verified"] and not self.paused:
+                        self.state["bookingArmed"] = True
+                        self.booking.check(self.state["events"], self.can_book)
+                elif action == "disarm":
+                    self.state["bookingArmed"] = False
+                elif self.verification is not None:
+                    self.check_verification()
+                elif not self.paused and time.monotonic() >= self.next_check:
+                    self.next_check = time.monotonic() + INTERVAL
+                    self.check(refresh=True)
+            except (Error, OSError, ValueError) as error:
+                self.state.update(verified=False, error="The browser check failed. Look at the festival tab.")
+                print(type(error).__name__ + " during a browser check", flush=True)
+        self.state.update(finished=True, bookingArmed=False)
+
+
+def serve(watch):
+    token = secrets.token_urlsafe(24)
+    preview_origin = os.environ.get("JATRE_DASHBOARD_ORIGIN")
+    dashboard = (FOLDER / "Jatre-Ticket-Watch.html").read_text(encoding="utf-8")
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.headers.get("Host") not in self.server.allowed_hosts:
+                self.send_error(403)
+                return
+            if self.path == "/":
+                body = dashboard.replace("__LOCAL_ACTION_TOKEN__", token).encode()
+                self.reply(200, body, "text/html; charset=utf-8")
+            elif self.path == "/status":
+                self.reply(200, json.dumps({**watch.state, "bookings": watch.booking.status(), "intervalSeconds": INTERVAL}).encode(),
+                           "application/json")
+            else:
+                self.send_error(404)
+
+        def do_POST(self):
+            if self.headers.get("Origin") not in self.server.allowed_origins or not secrets.compare_digest(
+                    self.headers.get("X-Jatre-Action", ""), token):
+                self.send_error(403)
+                return
+            action = {"/verify": "verify", "/resume": "resume", "/arm": "arm", "/disarm": "disarm"}.get(self.path)
+            if action is None:
+                self.send_error(404)
+                return
+            try:
+                watch.actions.put_nowait(action)
+            except Full:
+                self.send_error(429)
+                return
+            self.reply(202, b"", "text/plain")
+
+        def reply(self, code, data, content_type):
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    port = int(os.environ.get("JATRE_DASHBOARD_PORT", "0"))
+    server = ThreadingHTTPServer(("0.0.0.0" if preview_origin else "127.0.0.1", port), Handler)
+    server.origin = f"http://127.0.0.1:{server.server_port}"
+    server.allowed_origins = {server.origin}
+    if preview_origin:
+        server.allowed_origins.add(preview_origin)
+    server.allowed_hosts = {urlsplit(origin).netloc for origin in server.allowed_origins}
+    Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def main():
+    name = getpass("RSVP full name: ").strip()
+    email = getpass("RSVP email address: ").strip()
+    phone = getpass("RSVP phone (optional): ").strip()
+    if not 2 <= len(name) <= 120 or len(email) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email) or len(phone) > 40:
+        raise SystemExit("Enter a valid full name and email address.")
+    options = {"headless": False}
+    chromium = shutil.which("chromium") or shutil.which("google-chrome")
+    if chromium:
+        options["executable_path"] = chromium
+    if os.environ.get("HTTPS_PROXY"):
+        options["proxy"] = {"server": os.environ["HTTPS_PROXY"]}
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(str(FOLDER / ".browser-profile"), **options)
+        try:
+            dashboard = context.pages[0] if context.pages else context.new_page()
+            watch = Watch(context, name, email, phone, FOLDER)
+            watch.dashboard = dashboard
+            server = serve(watch)
+            try:
+                dashboard.goto(server.origin)
+                dashboard.bring_to_front()
+                print(f"Dashboard: {server.origin}  |  Press Ctrl+C to stop.", flush=True)
+                watch.run()
+            finally:
+                server.shutdown()
+                server.server_close()
+        finally:
+            context.close()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
