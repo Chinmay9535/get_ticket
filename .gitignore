@@ -1,5 +1,5 @@
 .venv/
-.browser-profile/
-.rsvp-attempts/
+.browser-profile
+.rsvp-attempts
 __pycache__/
 *.pyc
