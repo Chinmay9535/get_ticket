@@ -12,7 +12,7 @@ The dashboard binds to loopback by default. For private remote operation, use an
 
 ## Render Free
 
-Use the Blueprint in `render.yaml`. Set the three prompted values in Render. Choose a unique dashboard password of 20 to 64 characters and use the username `watch` when signing in.
+The Docker service hosts public status at `/` and password-protected owner controls at `/control/`. Use the Blueprint in `render.yaml` or set `JATRE_ADMIN_PASSWORD` as a Render environment variable. Use the username `watch` and the Render password to sign in, then enter your RSVP name and email in the owner dashboard.
 
 The dashboard and its verification browser are password protected. If verification is requested, open the verification browser from the dashboard and complete the check yourself. The control page and live browser are served by the same service.
 
@@ -20,4 +20,4 @@ Render can suspend the free service after 15 minutes without inbound activity. I
 
 ## Public dashboard on Render Free
 
-Run `python -u public_watcher.py` as a Python web service. It uses the standard library and reads only the festival's public listings. The public service exposes current registration status and a link to the official listing. Use the separate owner-authenticated watcher for verification and RSVP controls.
+Run `python -u public_watcher.py` as a Python web service. It uses the standard library and reads only the festival's public listings. The public service exposes current registration status and a link to the official listing. Use the Docker service for verification and RSVP controls. Set `JATRE_PUBLIC_REDIRECT` to its HTTPS Render URL to redirect a previously deployed read-only site.
