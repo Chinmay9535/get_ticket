@@ -220,6 +220,7 @@ def serve(watch):
     token = secrets.token_urlsafe(24)
     desktop_key = secrets.token_bytes(32)
     desktop_path = "/novnc/websockify"
+    desktop_page = Path("/usr/share/novnc/vnc.html")
     preview_origin = os.environ.get("JATRE_DASHBOARD_ORIGIN")
     dashboard = (FOLDER / "Jatre-Ticket-Watch.html").read_text(encoding="utf-8")
 
@@ -241,14 +242,18 @@ def serve(watch):
                 body = (FOLDER / "public_dashboard.html").read_bytes()
                 self.reply(200, body, "text/html; charset=utf-8")
             elif self.path == "/desktop-session" and os.environ.get("RENDER"):
-                expiry = str(int(time.time()) + 600)
-                session = expiry + "." + desktop_signature(expiry)
                 self.send_response(303)
                 self.send_header("Location", "/novnc/vnc.html?autoconnect=1&resize=scale&path=novnc/websockify")
-                self.send_header("Set-Cookie", f"jatre_desktop={session}; Secure; HttpOnly; SameSite=Strict; Path={desktop_path}; Max-Age=600")
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", "0")
                 self.end_headers()
+            elif urlsplit(self.path).path == "/desktop-view" and os.environ.get("RENDER"):
+                body = desktop_page.read_bytes()
+                expiry = str(int(time.time()) + 600)
+                session = expiry + "." + desktop_signature(expiry)
+                self.reply(200, body, "text/html; charset=utf-8", {
+                    "Set-Cookie": f"jatre_desktop={session}; Secure; HttpOnly; SameSite=Strict; Path={desktop_path}; Max-Age=600",
+                })
             elif self.path == "/desktop-auth" and os.environ.get("RENDER"):
                 try:
                     entry = SimpleCookie(self.headers.get("Cookie", ""))["jatre_desktop"].value
@@ -301,11 +306,13 @@ def serve(watch):
                 return
             self.reply(202, b"", "text/plain")
 
-        def reply(self, code, data, content_type):
+        def reply(self, code, data, content_type, headers=None):
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(data)))
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(data)
 
