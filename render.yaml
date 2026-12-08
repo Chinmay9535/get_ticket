@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: jatre-ticket-watch
+    runtime: docker
+    plan: free
+    region: singapore
+    autoDeployTrigger: "off"
+    healthCheckPath: /healthz
+    envVars:
+      - key: JATRE_ADMIN_PASSWORD
+        sync: false
+      - key: JATRE_RSVP_NAME
+        sync: false
+      - key: JATRE_RSVP_EMAIL
+        sync: false

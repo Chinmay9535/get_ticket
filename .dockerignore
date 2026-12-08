@@ -1,0 +1,9 @@
+*
+!Dockerfile
+!booking.py
+!run_watcher.py
+!Jatre-Ticket-Watch.html
+!render/
+!render/start.sh
+!render/nginx.conf
+!render/supervisord.conf

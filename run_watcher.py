@@ -195,6 +195,9 @@ def serve(watch):
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path == "/healthz":
+                self.reply(200, b"ok", "text/plain")
+                return
             if self.headers.get("Host") not in self.server.allowed_hosts:
                 self.send_error(403)
                 return
@@ -202,7 +205,8 @@ def serve(watch):
                 body = dashboard.replace("__LOCAL_ACTION_TOKEN__", token).encode()
                 self.reply(200, body, "text/html; charset=utf-8")
             elif self.path == "/status":
-                self.reply(200, json.dumps({**watch.state, "bookings": watch.booking.status(), "intervalSeconds": INTERVAL}).encode(),
+                self.reply(200, json.dumps({**watch.state, "bookings": watch.booking.status(),
+                           "intervalSeconds": INTERVAL, "remoteDesktop": bool(os.environ.get("RENDER"))}).encode(),
                            "application/json")
             else:
                 self.send_error(404)
@@ -235,7 +239,8 @@ def serve(watch):
             pass
 
     port = int(os.environ.get("JATRE_DASHBOARD_PORT", "0"))
-    server = ThreadingHTTPServer(("0.0.0.0" if preview_origin else "127.0.0.1", port), Handler)
+    bind = "0.0.0.0" if preview_origin and not os.environ.get("RENDER") else "127.0.0.1"
+    server = ThreadingHTTPServer((bind, port), Handler)
     server.origin = f"http://127.0.0.1:{server.server_port}"
     server.allowed_origins = {server.origin}
     if preview_origin:
@@ -246,9 +251,14 @@ def serve(watch):
 
 
 def main():
-    name = getpass("RSVP full name: ").strip()
-    email = getpass("RSVP email address: ").strip()
-    phone = getpass("RSVP phone (optional): ").strip()
+    if os.environ.get("RENDER"):
+        name = os.environ.get("JATRE_RSVP_NAME", "").strip()
+        email = os.environ.get("JATRE_RSVP_EMAIL", "").strip()
+        phone = ""
+    else:
+        name = getpass("RSVP full name: ").strip()
+        email = getpass("RSVP email address: ").strip()
+        phone = getpass("RSVP phone (optional): ").strip()
     if not 2 <= len(name) <= 120 or len(email) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email) or len(phone) > 40:
         raise SystemExit("Enter a valid full name and email address.")
     options = {"headless": False}

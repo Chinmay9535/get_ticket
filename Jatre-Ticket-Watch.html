@@ -36,6 +36,7 @@ small { color: #514d41 }
 <a href="https://bengalurujatre.in/events?q=Grand+Finale+Jatre+Concert" target="_blank" rel="noopener">Open official event listing</a>
 <button id="alerts" type="button">Enable sound alerts</button>
 <button id="verify" type="button" hidden>Verify festival access</button>
+<a id="render-desktop" href="/novnc/vnc.html?autoconnect=1&amp;resize=scale&amp;path=novnc/websockify" target="_blank" rel="noopener" hidden>Open verification browser</a>
 <button id="resume" type="button" hidden>Check verification now</button>
 <button id="arm" type="button" hidden disabled>Arm four-person RSVP</button>
 </div>
@@ -133,7 +134,7 @@ async function sendAction(path, message) {
 actions.verify.addEventListener('click', () => sendAction('verify', 'Complete any check in the festival tab.'));
 actions.resume.addEventListener('click', () => sendAction('resume', 'Checking the verified festival tab…'));
 actions.arm.addEventListener('click', () => {
-  if (!armed && !confirm('Arm four free passes for each show? Use only one active booking watcher.')) return;
+  if (!armed && !confirm('Arm four free passes for each show? Use one watcher and check for existing RSVP emails before rearming after a restart.')) return;
   sendAction(armed ? 'disarm' : 'arm', 'Updating automatic RSVP…');
 });
 async function refresh() {
@@ -142,6 +143,7 @@ async function refresh() {
     if (!response.ok) throw new Error('Connection lost');
     const result = await response.json();
     armed = result.bookingArmed;
+    document.querySelector('#render-desktop').hidden = !result.remoteDesktop;
     for (const control of Object.values(actions)) control.hidden = false;
     actions.arm.disabled = result.finished || (!armed && !result.verified);
     actions.arm.textContent = armed ? 'Disarm automatic RSVP' : 'Arm four-person RSVP';
