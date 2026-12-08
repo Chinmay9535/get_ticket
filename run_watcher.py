@@ -4,6 +4,8 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from getpass import getpass
+import hmac
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -216,8 +218,13 @@ class Watch:
 
 def serve(watch):
     token = secrets.token_urlsafe(24)
+    desktop_key = secrets.token_bytes(32)
+    desktop_path = "/novnc/websockify"
     preview_origin = os.environ.get("JATRE_DASHBOARD_ORIGIN")
     dashboard = (FOLDER / "Jatre-Ticket-Watch.html").read_text(encoding="utf-8")
+
+    def desktop_signature(expiry):
+        return hmac.digest(desktop_key, expiry.encode("ascii"), "sha256").hex()
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -233,6 +240,25 @@ def serve(watch):
             elif self.path == "/public":
                 body = (FOLDER / "public_dashboard.html").read_bytes()
                 self.reply(200, body, "text/html; charset=utf-8")
+            elif self.path == "/desktop-session" and os.environ.get("RENDER"):
+                expiry = str(int(time.time()) + 600)
+                session = expiry + "." + desktop_signature(expiry)
+                self.send_response(303)
+                self.send_header("Location", "/novnc/vnc.html?autoconnect=1&resize=scale&path=novnc/websockify")
+                self.send_header("Set-Cookie", f"jatre_desktop={session}; Secure; HttpOnly; SameSite=Strict; Path={desktop_path}; Max-Age=600")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            elif self.path == "/desktop-auth" and os.environ.get("RENDER"):
+                try:
+                    entry = SimpleCookie(self.headers.get("Cookie", ""))["jatre_desktop"].value
+                    expiry, signature = entry.split(".", 1)
+                    authorized = bool(re.fullmatch(r"[0-9]{1,12}", expiry) and re.fullmatch(r"[0-9a-f]{64}", signature)
+                                      and int(expiry) >= time.time()
+                                      and hmac.compare_digest(signature, desktop_signature(expiry)))
+                except (CookieError, KeyError, ValueError):
+                    authorized = False
+                self.reply(204 if authorized else 403, b"", "text/plain")
             elif self.path == "/status":
                 self.reply(200, json.dumps({**watch.state, "bookings": watch.booking.status(),
                            "intervalSeconds": INTERVAL, "remoteDesktop": bool(os.environ.get("RENDER"))}).encode(),
